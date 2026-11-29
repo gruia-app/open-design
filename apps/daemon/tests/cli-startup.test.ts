@@ -4,17 +4,47 @@ import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 const execFileAsync = promisify(execFile);
 const daemonRoot = fileURLToPath(new URL('..', import.meta.url));
 const cliEntry = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+const serverEntry = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 
 describe('CLI startup boundaries', () => {
+  // `od daemon start` imports the server graph lazily, so the first child
+  // that starts a daemon also transpiles that whole graph through tsx. On a
+  // busy CI worker that compile counted against the stdout wait. Compile once
+  // here, under its own budget, so the tests below measure daemon startup.
+  // tsx keeps the result in its transform cache under the shared TMPDIR.
+  // Best effort: on failure each test compiles on demand, as before.
+  beforeAll(async () => {
+    const root = await mkdtemp(join(tmpdir(), 'od-cli-tsx-warm-'));
+    try {
+      await execFileAsync(
+        process.execPath,
+        [
+          '--import', 'tsx',
+          '--input-type=module',
+          '--eval', `await import(${JSON.stringify(pathToFileURL(serverEntry).href)}); process.exit(0);`,
+        ],
+        {
+          cwd: daemonRoot,
+          env: { ...process.env, OD_DATA_DIR: join(root, 'data') },
+          timeout: 150_000,
+        },
+      );
+    } catch {
+      // The tests below report any real startup failure with full output.
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it.each([
     ['doctor', ['doctor', '--help']],
     ['config', ['config', 'get', 'apiProtocol', '--daemon-url', 'http://127.0.0.1:9']],
