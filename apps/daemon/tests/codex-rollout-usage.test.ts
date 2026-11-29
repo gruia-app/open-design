@@ -133,6 +133,9 @@ describe('readCodexRolloutFirstCall', () => {
     writeFileSync(
       path.join(dayDir, `rollout-2026-06-24T12-00-00-${sessionId}.jsonl`),
       lines.join('\n'),
+      // The archive index trusts only private, owner-held files; keep the
+      // fixture independent of the CI agent's umask (0002 on Jenkins).
+      { mode: 0o600 },
     );
     return home;
   }
@@ -172,7 +175,7 @@ describe('readCodexRolloutFirstCall', () => {
     const home = plantRollout(sid, rollout(sid));
     try {
       const archive = path.join(home, 'archived_sessions');
-      mkdirSync(archive);
+      mkdirSync(archive, { mode: 0o700 });
       const name = `rollout-2026-06-24T12-00-00-${sid}.jsonl`;
       const archivedPath = path.join(archive, name);
       renameSync(path.join(home, 'sessions/2026/06/24', name), archivedPath);
@@ -195,7 +198,7 @@ describe('readCodexRolloutFirstCall', () => {
       const home = plantRollout(sid, rollout(sid));
       try {
         const archive = path.join(home, 'archived_sessions');
-        mkdirSync(archive);
+        mkdirSync(archive, { mode: 0o700 });
         const name = `rollout-2026-06-24T12-00-00-${sid}.jsonl`;
         const activePath = path.join(home, 'sessions/2026/06/24', name);
         const target = path.join(home, name);
