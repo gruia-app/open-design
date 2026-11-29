@@ -436,6 +436,7 @@ import {
   readPluginLockfile,
   readVerifiedProjectExampleBinding,
   registerBuiltInAtomWorkers,
+  createBundledPluginScanCache,
   registerBundledPlugins,
   registryRootsForDataDir,
   resolveLocalPluginBySource,
@@ -1346,6 +1347,9 @@ const BUNDLED_PLUGINS_DIR = resolveDaemonResourceDir(
   path.join('plugins', '_official'),
   defaultBundledRoot(PROJECT_ROOT),
 );
+// The bundled tree ships with this process's image, so one walk per process
+// is enough. Every boot still reconciles the database against that walk.
+const BUNDLED_PLUGIN_SCAN_CACHE = createBundledPluginScanCache();
 const PLUGIN_REGISTRY_DIR = resolveDaemonResourceDir(
   DAEMON_RESOURCE_ROOT,
   'plugins/registry',
@@ -3588,6 +3592,7 @@ export async function startServer({
     const result = await registerBundledPlugins({
       db,
       bundledRoot: BUNDLED_PLUGINS_DIR,
+      scanCache: BUNDLED_PLUGIN_SCAN_CACHE,
       marketplaceProvenance: {
         sourceMarketplaceId: OFFICIAL_MARKETPLACE_ID,
         marketplaceTrust:    'official',

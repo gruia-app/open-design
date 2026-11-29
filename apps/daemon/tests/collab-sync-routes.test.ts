@@ -4033,6 +4033,10 @@ describe('collab sync pull handle (daemon-internal proactive pull)', () => {
         materializePulledTeamMirror(db, input, scope, pullReceipt),
     };
     let pullReceipt: AuthorizedTeamProjectPullReceipt | null = null;
+    // This test covers the context gap, not receipt expiry. Pin the
+    // post-stage freshness clock inside the 2 s receipt window so a slow
+    // CI host cannot expire the receipt before promotion.
+    let receiptClockMs = Date.now();
     const stage = vi.fn(async () => {
       // Reproduce the production failure window while the Vela child owns the
       // staged bytes: the same active identity briefly becomes unavailable,
@@ -4045,6 +4049,7 @@ describe('collab sync pull handle (daemon-internal proactive pull)', () => {
       // control-plane state and must not cancel or retarget these staged bytes.
       activeWorkspaceSelection.workspaceId = 'workspace-other';
       const now = Date.now();
+      receiptClockMs = now;
       pullReceipt = {
         ...authorizedReceipt(projectId, 5),
         authorizedAt: new Date(now - 100).toISOString(),
@@ -4071,6 +4076,7 @@ describe('collab sync pull handle (daemon-internal proactive pull)', () => {
         authorizedTeamProjectPull: {
           journalDir: path.join(root, '.journals'),
           getActiveWorkspaceSnapshot,
+          now: () => receiptClockMs,
           stage,
           promote: promoteAuthorizedTeamProjectStage,
         },

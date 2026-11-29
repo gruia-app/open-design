@@ -9,7 +9,7 @@
  * Tests redirect HOME via env so we never touch the real user file.
  */
 
-import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -522,6 +522,17 @@ describe('forgetVelaLogin', () => {
 });
 
 describe('spawnVelaLogin', () => {
+  // The fake vela CLI runs as a separate Node process and writes the config
+  // with a plain writeFileSync. Its start time follows host load, so wait for
+  // a complete JSON file instead of a fixed 500 ms window.
+  async function readJsonWrittenByChild(file: string): Promise<any> {
+    let parsed: any;
+    await vi.waitFor(() => {
+      parsed = JSON.parse(readFileSync(file, 'utf8'));
+    }, { timeout: 15_000, interval: 25 });
+    return parsed;
+  }
+
   it('returns an actionable error when no vela binary can be resolved', async () => {
     const originalPath = process.env.PATH;
     const originalResourceRoot = process.env.OD_RESOURCE_ROOT;
@@ -560,12 +571,7 @@ describe('spawnVelaLogin', () => {
     expect(result.profile).toBe('feature-test');
 
     const file = path.join(tmpHome, '.amr', 'config.json');
-    for (let i = 0; i < 20; i += 1) {
-      if (existsSync(file)) break;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-
-    const next = JSON.parse(readFileSync(file, 'utf8'));
+    const next = await readJsonWrittenByChild(file);
     expect(Object.keys(next.profiles)).toEqual(['feature-test']);
     expect(next.profiles['feature-test'].user.email).toBe('spawn-login@example.com');
     expect(next.profiles.prod).toBeUndefined();
@@ -596,12 +602,7 @@ describe('spawnVelaLogin', () => {
     expect(result.profile).toBe('local');
 
     const file = path.join(tmpHome, '.amr', 'config.json');
-    for (let i = 0; i < 20; i += 1) {
-      if (existsSync(file)) break;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-
-    const next = JSON.parse(readFileSync(file, 'utf8'));
+    const next = await readJsonWrittenByChild(file);
     expect(next.profiles.local.user.email).toBe('settings-profile@example.com');
     expect(next.profiles.prod).toBeUndefined();
   });
