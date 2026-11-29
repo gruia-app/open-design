@@ -194,8 +194,10 @@ describe('collectCodexChildEvidence', () => {
     expect(before.availability).toBe('complete');
     expect(before.observations.filter(o => o.kind === 'child_agent' && o.status === 'completed')).toHaveLength(1);
     // thread/archive moves both logs before server collects evidence on close.
+    // Codex creates the archive privately; an explicit mode keeps the fixture
+    // independent of the CI agent's umask (0002 on Jenkins).
     const archive = path.join(home, 'archived_sessions');
-    await mkdir(archive);
+    await mkdir(archive, { mode: 0o700 });
     for (const filePath of [parentPath, childPath]) {
       await rename(filePath, path.join(archive, path.basename(filePath)));
     }
@@ -219,7 +221,7 @@ describe('collectCodexChildEvidence', () => {
     const before = await collectCodexChildEvidence(collectInput(home));
     expect(before.availability).toBe('complete');
     const archive = path.join(home, 'archived_sessions');
-    await mkdir(archive);
+    await mkdir(archive, { mode: 0o700 });
     const db = new Database(path.join(home, 'state_5.sqlite'));
     try {
       db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, archived INTEGER NOT NULL)');
@@ -240,9 +242,9 @@ describe('collectCodexChildEvidence', () => {
     const records = [metadata(PARENT), ...turn({ id: 'parent-turn', startedAtMs: 100 })];
     const parentPath = await writeRollout(home, PARENT, records);
     const archive = path.join(home, 'archived_sessions');
-    await mkdir(archive);
+    await mkdir(archive, { mode: 0o700 });
     const archivedParent = path.join(archive, path.basename(parentPath));
-    await writeFile(archivedParent, readFileSync(parentPath));
+    await writeFile(archivedParent, readFileSync(parentPath), { mode: 0o600 });
     const db = new Database(path.join(home, 'state_5.sqlite'));
     try {
       db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, archived INTEGER NOT NULL)');
