@@ -264,6 +264,12 @@ export interface RegisterCollabSyncRoutesDeps {
   readManifest?: (projectDir: string) => Promise<PulledProjectManifest | null>;
   authorizedTeamProjectPull?: {
     journalDir: string;
+    /**
+     * Clock for receipt freshness checks after staging. Defaults to
+     * `Date.now`. Tests that do not exercise expiry pin it inside the
+     * receipt window, so the 2 s receipt life does not depend on host load.
+     */
+    now?: () => number;
     getActiveWorkspaceSnapshot?: () => {
       workspaceId: string | null;
       generation: number;
@@ -1765,6 +1771,7 @@ export function registerCollabSyncRoutes(
               projectId,
               scope,
               expectedVersion,
+              ...(authorizedPull.now ? { nowMs: authorizedPull.now() } : {}),
             });
             reportAuthorizedPullTiming('authorized-receipt-validated');
             const prepared = await preparePulledProjectRegistration(
@@ -1797,6 +1804,7 @@ export function registerCollabSyncRoutes(
                   projectId,
                   scope,
                   expectedVersion,
+                  ...(authorizedPull.now ? { nowMs: authorizedPull.now() } : {}),
                 }),
               commit: () => {
                 const committed = {
