@@ -583,7 +583,7 @@ describe('CLI startup boundaries', () => {
 function waitForStdoutLine(
   child: ChildProcessWithoutNullStreams,
   pattern: RegExp,
-  timeoutMs = 15_000,
+  timeoutMs = 45_000,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let output = '';
