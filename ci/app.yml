@@ -122,6 +122,40 @@ commands:
         export PATH="$PNPM_HOME:$PATH"
         pnpm exec tsc -p scripts/tsconfig.json --noEmit
   test:
+    # The daemon suite runs its files serially inside one Vitest process
+    # (887 files, 67-75 min on Contabo2). Three shards keep that serial rule
+    # inside each shard and run as the first parallel batch. Each lane gets
+    # a private TMPDIR, and every daemon test file already uses its own
+    # forked process, data dir and port 0.
+    # `profile: fast` keeps these shards in the PR gate. With the pinned
+    # library, commands without it are skipped unless ci.heavy_tests is on.
+    - id: test-daemon-shard-1
+      profile: fast
+      run: >-
+        export PATH="$PNPM_HOME:$PATH";
+        pnpm --filter @open-design/daemon test --shard=1/3 --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/daemon-shard-1.xml"
+      reports:
+        - type: junit
+          path: .simplia-ci/test-results/daemon-shard-1.xml
+          required: true
+    - id: test-daemon-shard-2
+      profile: fast
+      run: >-
+        export PATH="$PNPM_HOME:$PATH";
+        pnpm --filter @open-design/daemon test --shard=2/3 --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/daemon-shard-2.xml"
+      reports:
+        - type: junit
+          path: .simplia-ci/test-results/daemon-shard-2.xml
+          required: true
+    - id: test-daemon-shard-3
+      profile: fast
+      run: >-
+        export PATH="$PNPM_HOME:$PATH";
+        pnpm --filter @open-design/daemon test --shard=3/3 --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/daemon-shard-3.xml"
+      reports:
+        - type: junit
+          path: .simplia-ci/test-results/daemon-shard-3.xml
+          required: true
     - id: test-closure
       run: >-
         export PATH="$PNPM_HOME:$PATH";
@@ -129,14 +163,6 @@ commands:
       reports:
         - type: junit
           path: .simplia-ci/test-results/closure.xml
-          required: true
-    - id: test-daemon
-      run: >-
-        export PATH="$PNPM_HOME:$PATH";
-        pnpm --filter @open-design/daemon test --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/daemon.xml"
-      reports:
-        - type: junit
-          path: .simplia-ci/test-results/daemon.xml
           required: true
     - id: test-desktop
       run: >-
@@ -291,6 +317,8 @@ commands:
           path: .simplia-ci/test-results/standalone.xml
           required: true
     - id: test-tools-dev
+      # Starts local runtimes or writes under the repo .tmp tree: run alone.
+      parallel_group: serial
       run: >-
         export PATH="$PNPM_HOME:$PATH";
         mkdir -p .simplia-ci/test-results && (cd tools/dev && pnpm exec node --import tsx --test --test-concurrency=2 --test-reporter=junit --test-reporter-destination=../../.simplia-ci/test-results/tools-dev.xml tests/*.test.ts)
@@ -299,6 +327,8 @@ commands:
           path: .simplia-ci/test-results/tools-dev.xml
           required: true
     - id: test-tools-pack
+      # Starts local runtimes or writes under the repo .tmp tree: run alone.
+      parallel_group: serial
       run: >-
         export PATH="$PNPM_HOME:$PATH";
         pnpm --filter @open-design/tools-pack test --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/tools-pack.xml"
@@ -315,6 +345,8 @@ commands:
           path: .simplia-ci/test-results/tools-release.xml
           required: true
     - id: test-tools-serve
+      # Starts local runtimes or writes under the repo .tmp tree: run alone.
+      parallel_group: serial
       run: >-
         export PATH="$PNPM_HOME:$PATH";
         pnpm --filter @open-design/tools-serve test --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/tools-serve.xml"
@@ -331,6 +363,8 @@ commands:
           path: .simplia-ci/test-results/terminal.xml
           required: true
     - id: test-e2e
+      # Starts local runtimes or writes under the repo .tmp tree: run alone.
+      parallel_group: serial
       run: >-
         export PATH="$PNPM_HOME:$PATH";
         pnpm --filter @open-design/e2e test --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$WORKSPACE/.simplia-ci/test-results/e2e.xml"
@@ -378,7 +412,10 @@ ci:
   path_filters: false
   parallel_checks: false
   parallel_test_lanes:
-    enabled: false
+    enabled: true
+    # Batches follow list order: the three daemon shards form batch one.
+    # Each daemon shard uses about two cores of the six-vCPU large worker.
+    max_concurrency: 3
   observability:
     enabled: true
   test_selection:

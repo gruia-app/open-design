@@ -19,6 +19,22 @@ This setting applies only to Jenkins installation, without changing release inst
 ran on a non-Contabo2 worker. Its Security Scan stopped at an interactive sudo prompt.
 The pin matches the label of the other open-design PR builds.
 
+## Daemon test shards
+
+The daemon suite keeps `fileParallelism: false`, so one Vitest process runs
+its 887 files one after another. That took 67-75 min in PR-5/3, PR-6/3,
+PR-7/3 and PR-1/4. The test stage now splits it into three
+`vitest --shard=k/3` commands. With `ci.parallel_test_lanes`, those three
+commands run together as the first batch of three lanes.
+
+Each lane gets a private `TMPDIR`. Each daemon test file already runs in its
+own forked process, with its own data dir and port 0. The commands that start
+local runtimes or write under the repo `.tmp` tree use `parallel_group: serial`.
+
+The shards declare `profile: fast`. The pinned library skips test commands
+without that profile unless `ci.heavy_tests.enabled` is true. PR-8/6 shows the
+effect: its Test stage reported SUCCESS in 0 s with all 27 commands skipped.
+
 ## Workflow lint tools
 
 The install stage provides actionlint 1.7.12 and ShellCheck 0.11.0 in
