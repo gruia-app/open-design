@@ -35,7 +35,8 @@ commands:
   - node -e "if (process.versions.node.split('.')[0] !== '24') throw new Error('Node 24 is required')"
   - corepack enable
   - corepack prepare pnpm@10.33.2 --activate
-  - pnpm install --frozen-lockfile
+  # CPU binaries ship in npm. Skip the optional CUDA download (HTTP 404 on CI).
+  - ONNXRUNTIME_NODE_INSTALL_CUDA=skip pnpm install --frozen-lockfile
   - pnpm --filter @open-design/daemon build
   - pnpm --filter @open-design/desktop build
   - pnpm --filter @open-design/web build:sidecar
