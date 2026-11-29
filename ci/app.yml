@@ -390,3 +390,5 @@ ci:
   resources:
     enabled: true
     build_class: large
+    # Contabo2 workers run the security scan without an interactive sudo prompt.
+    build_pool_label: capacity-host-id-contabo2

@@ -12,6 +12,13 @@ The setting prevents its optional CUDA download, which returned HTTP 404 in
 Other dependency install scripts still run. The lockfile stays frozen.
 This setting applies only to Jenkins installation, without changing release installs.
 
+## Worker pool
+
+`Jenkinsfile` and `ci.resources.build_pool_label` pin builds to Contabo2 workers.
+[PR-8/4](https://jenkins.b2btestingmarketing.business/job/simplia/job/open-design-auto/job/PR-8/4/)
+ran on a non-Contabo2 worker. Its Security Scan stopped at an interactive sudo prompt.
+The pin matches the label of the other open-design PR builds.
+
 ## Workflow lint tools
 
 The install stage provides actionlint 1.7.12 and ShellCheck 0.11.0 in
