@@ -7,13 +7,17 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { migratePlugins } from '../src/plugins/persistence.js';
 import {
+  deleteInstalledPlugin,
   getInstalledPlugin,
   listInstalledPlugins,
   resolvePluginFolder,
   upsertInstalledPlugin,
 } from '../src/plugins/registry.js';
 import type { InstalledPluginRecord } from '@open-design/contracts';
-import { registerBundledPlugins } from '../src/plugins/bundled.js';
+import {
+  createBundledPluginScanCache,
+  registerBundledPlugins,
+} from '../src/plugins/bundled.js';
 import {
   applyPlugin,
   InternalBundledStrategyApplyError,
@@ -374,5 +378,58 @@ describe('registerBundledPlugins', () => {
     });
     expect(result.pruned).toEqual([]);
     expect(listInstalledPlugins(db).map((r) => r.id)).toEqual(['sample']);
+  });
+});
+
+describe('registerBundledPlugins scan cache', () => {
+  async function writeSample(version = '0.1.0') {
+    const folder = path.join(tmpRoot, 'atoms', 'sample');
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      path.join(folder, 'open-design.json'),
+      SAMPLE_MANIFEST('sample').replace('"0.1.0"', JSON.stringify(version)),
+    );
+    await writeFile(path.join(folder, 'SKILL.md'), SAMPLE_SKILL('sample'));
+  }
+
+  it('walks the tree once per cache and reconciles the database on every call', async () => {
+    await writeSample('0.1.0');
+    const scanCache = createBundledPluginScanCache();
+
+    const first = await registerBundledPlugins({ db, bundledRoot: tmpRoot, scanCache });
+    expect(first.registered.map((r) => r.version)).toEqual(['0.1.0']);
+
+    // The cached walk does not see this edit. That is the contract: the
+    // tree is fixed for the life of the process that owns the cache.
+    await writeSample('0.2.0');
+    deleteInstalledPlugin(db, 'sample');
+    const second = await registerBundledPlugins({ db, bundledRoot: tmpRoot, scanCache });
+    expect(second.registered.map((r) => r.version)).toEqual(['0.1.0']);
+    // The database half still ran: the deleted row is back.
+    expect(getInstalledPlugin(db, 'sample')?.version).toBe('0.1.0');
+
+    // Without a cache the walker reads the tree again.
+    const uncached = await registerBundledPlugins({ db, bundledRoot: tmpRoot });
+    expect(uncached.registered.map((r) => r.version)).toEqual(['0.2.0']);
+  });
+
+  it('keeps cached records isolated from callers and stamps each boot', async () => {
+    await writeSample();
+    const scanCache = createBundledPluginScanCache();
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      nowSpy.mockReturnValue(1_000);
+      const first = await registerBundledPlugins({ db, bundledRoot: tmpRoot, scanCache });
+      first.registered[0]!.manifest.title = 'mutated by a caller';
+
+      deleteInstalledPlugin(db, 'sample');
+      nowSpy.mockReturnValue(2_000);
+      const second = await registerBundledPlugins({ db, bundledRoot: tmpRoot, scanCache });
+      expect(second.registered[0]?.manifest.title).toBe('sample');
+      // A re-inserted row gets this boot's time, not the first boot's.
+      expect(getInstalledPlugin(db, 'sample')?.installedAt).toBe(2_000);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

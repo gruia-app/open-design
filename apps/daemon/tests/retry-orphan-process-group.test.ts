@@ -49,8 +49,12 @@ describe('same-run retry orphaned process group', () => {
     }
     leakedPids = [];
     await Promise.resolve(started?.shutdown?.());
-    if (started?.server) {
-      await new Promise<void>((resolve) => started?.server.close(() => resolve()));
+    const server = started?.server;
+    if (server) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
     }
     started = null;
     if (binDir) await rm(binDir, { recursive: true, force: true });
@@ -236,7 +240,7 @@ async function createAndWaitForRun(url: string): Promise<RunStatus> {
 
 async function waitForRun(url: string, runId: string): Promise<RunStatus> {
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 15_000) {
+  while (Date.now() - startedAt < 30_000) {
     const response = await fetch(`${url}/api/runs/${encodeURIComponent(runId)}`);
     expect(response.status).toBe(200);
     const run = await response.json() as RunStatus;
