@@ -72,6 +72,10 @@ commands:
   - pnpm --filter @open-design/tools-pack test
   - pnpm --filter @open-design/tools-release test
   - pnpm --filter @open-design/tools-serve test
+  # The e2e vitest suite drives a real headless Chromium (deck layout audit,
+  # Website Clone P0), so the browser must exist before it runs. The Jenkins
+  # worker has no sudo/apt, so install the browser only, without --with-deps.
+  - pnpm --filter @open-design/e2e exec playwright install chromium
   - pnpm --filter @open-design/e2e test
   build:
   - pnpm --filter @open-design/closure build
@@ -100,5 +104,5 @@ commands:
   - pnpm --filter @open-design/tools-release build
   - pnpm --filter @open-design/tools-serve build
   e2e:
-  - pnpm --filter @open-design/e2e exec playwright install --with-deps chromium
+  - pnpm --filter @open-design/e2e exec playwright install chromium
   - pnpm --filter @open-design/e2e run test:ui
