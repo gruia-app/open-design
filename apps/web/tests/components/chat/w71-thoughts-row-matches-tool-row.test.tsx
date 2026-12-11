@@ -328,9 +328,19 @@ function pick(): Picked {
   };
 }
 
+/**
+ * Per-test limit for this file. Each `axes()` call runs `el.matches` for every
+ * rule in the full global cascade, and jsdom compiles each selector on its
+ * first use. The first test that measures pays that compile cost: about 4.3s
+ * on an idle machine, against the 5s suite default. Jenkins PR-9 build 7 ran
+ * it on a shared contabo2 host and the test failed at that limit. This limit
+ * catches hangs; it is not a performance budget.
+ */
+const CASCADE_TEST_TIMEOUT_MS = 30_000;
+
 /* ── 第一节:防真空 ───────────────────────────────────────────────── */
 
-describe('这把尺子看得见缺陷', () => {
+describe('这把尺子看得见缺陷', { timeout: CASCADE_TEST_TIMEOUT_MS }, () => {
   it('哈希改写是真的在做事 —— 不是 CSS Module 代理在瞎发类名', () => {
     expect(cls('thoughts')).not.toBe('thoughts');
     expect(cls('tool')).not.toBe('tool');
@@ -381,7 +391,7 @@ describe('这把尺子看得见缺陷', () => {
 
 /* ── 第二节:逐轴相等 ─────────────────────────────────────────────── */
 
-describe('「思考过程」那一行 = 同层级的标准工具行(用户裁决 2026-09-02)', () => {
+describe('「思考过程」那一行 = 同层级的标准工具行(用户裁决 2026-09-02)', { timeout: CASCADE_TEST_TIMEOUT_MS }, () => {
   const LEVELS = [
     ['顶层(直接挂在壳里)', (p: Picked) => [p.topThoughts, p.topTool] as const],
     ['嵌套(在步骤抽屉里)', (p: Picked) => [p.subThoughts, p.subTool] as const],

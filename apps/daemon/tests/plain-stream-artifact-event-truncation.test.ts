@@ -25,11 +25,18 @@ import { startServer } from '../src/server.js';
 const PROD_DEFAULT_MAX_EVENTS = 2_000;
 const ARTIFACT_IDENTIFIER = 'trunc-repro';
 const ARTIFACT_FILE_NAME = `${ARTIFACT_IDENTIFIER}.html`;
+// The flood test streams 4000 chunks, one event-loop turn each, and the daemon
+// persists every one as a durable run event. On a shared CI host that run
+// alone can exceed 20 s. The poll deadline must stay below the per-test
+// timeout so a slow run reports "did not finish" with its last status, and
+// both must leave room for host contention rather than encode a fast machine.
+const RUN_FINISH_DEADLINE_MS = 120_000;
+const RUN_TEST_TIMEOUT_MS = RUN_FINISH_DEADLINE_MS + 60_000;
 
 type StartedServer = { url: string; server: Server; shutdown?: () => Promise<void> | void };
 type RunStatus = { id: string; status: string; exitCode: number | null };
 
-describe('plain-stream artifact persistence vs run.events ring-buffer truncation (HTTP)', () => {
+describe('plain-stream artifact persistence vs run.events ring-buffer truncation (HTTP)', { timeout: RUN_TEST_TIMEOUT_MS }, () => {
   const originalEnv = {
     POSTHOG_KEY: process.env.POSTHOG_KEY,
     POSTHOG_HOST: process.env.POSTHOG_HOST,
@@ -477,14 +484,18 @@ async function createAndWaitForRun(url: string): Promise<{ run: RunStatus; proje
   expect(runResponse.status).toBe(202);
   const body = await runResponse.json() as { runId: string };
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 20_000) {
+  let lastStatus = 'unknown';
+  while (Date.now() - startedAt < RUN_FINISH_DEADLINE_MS) {
     const response = await fetch(`${url}/api/runs/${encodeURIComponent(body.runId)}`);
     expect(response.status).toBe(200);
     const run = await response.json() as RunStatus;
     if (['failed', 'succeeded', 'canceled'].includes(run.status)) return { run, projectId };
+    lastStatus = run.status;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(`run ${body.runId} did not finish`);
+  throw new Error(
+    `run ${body.runId} did not finish within ${RUN_FINISH_DEADLINE_MS} ms (last status: ${lastStatus})`,
+  );
 }
 
 // GET /api/runs/:id/events replays durable history plus the captured memory
