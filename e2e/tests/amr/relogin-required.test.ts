@@ -12,7 +12,7 @@ import { createSmokeSuite } from '@/vitest/suite';
 describe('AMR relogin-required run failures', () => {
   test('fails a new /api/runs request when the local AMR login config is missing', { timeout: 180_000 }, async () => {
     const suite = await createSmokeSuite('amr-relogin-required');
-    const homeDir = join(suite.scratchDir, 'home-missing-login');
+    const homeDir = suite.isolatedHomeDir('home-missing-login');
 
     await suite.with.env({ HOME: homeDir, OPEN_DESIGN_AMR_PROFILE: 'local' }, async () => {
       await suite.with.toolsDev(async ({ webUrl }) => {
@@ -63,7 +63,7 @@ describe('AMR relogin-required run failures', () => {
 
   test('uses configured AMR profile env for pre-run login status', { timeout: 180_000 }, async () => {
     const suite = await createSmokeSuite('amr-configured-profile-preflight');
-    const homeDir = join(suite.scratchDir, 'home-configured-profile');
+    const homeDir = suite.isolatedHomeDir('home-configured-profile');
 
     await suite.with.env({ HOME: homeDir, OPEN_DESIGN_AMR_PROFILE: 'prod' }, async () => {
       await seedVelaLoginConfig(homeDir, { endpoints: suite.amr, profile: 'local' });
@@ -110,7 +110,7 @@ describe('AMR relogin-required run failures', () => {
 
   test('uses daemon AMR runtime credentials for pre-run login status', { timeout: 180_000 }, async () => {
     const suite = await createSmokeSuite('amr-daemon-env-credentials-preflight');
-    const homeDir = join(suite.scratchDir, 'home-daemon-env-credentials');
+    const homeDir = suite.isolatedHomeDir('home-daemon-env-credentials');
 
     await suite.with.env(
       {

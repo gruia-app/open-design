@@ -53,6 +53,8 @@ const chatPaneHarness = vi.hoisted(() => ({
     commentAttachments?: unknown[],
     meta?: unknown,
   ) => unknown),
+  loading: true,
+  sendDisabled: true,
   messages: [] as ChatMessage[],
 }));
 
@@ -130,12 +132,18 @@ vi.mock('../../src/components/ChatPane', () => ({
   ChatPane: ({
     messages,
     onSend,
+    loading,
+    sendDisabled,
   }: {
     messages: ChatMessage[];
     onSend: typeof chatPaneHarness.onSend;
+    loading?: boolean;
+    sendDisabled?: boolean;
   }) => {
     chatPaneHarness.messages = messages;
     chatPaneHarness.onSend = onSend;
+    chatPaneHarness.loading = Boolean(loading);
+    chatPaneHarness.sendDisabled = Boolean(sendDisabled);
     return null;
   },
 }));
@@ -329,6 +337,8 @@ describe('OPEND-3230 a finished OD Next turn whose task waits on the user', () =
     vi.restoreAllMocks();
     vi.clearAllMocks();
     chatPaneHarness.onSend = null;
+    chatPaneHarness.loading = true;
+    chatPaneHarness.sendDisabled = true;
     chatPaneHarness.messages = [];
     window.sessionStorage.clear();
   });
@@ -356,9 +366,16 @@ describe('OPEND-3230 a finished OD Next turn whose task waits on the user', () =
     reattachDaemonRun.mockImplementation(streamUntilAborted);
 
     renderProjectView();
-    await waitFor(() => expect(chatPaneHarness.onSend).toBeTruthy());
+    await waitFor(
+      () => {
+        expect(chatPaneHarness.onSend).toBeTruthy();
+        expect(chatPaneHarness.loading).toBe(false);
+        expect(chatPaneHarness.sendDisabled).toBe(false);
+      },
+      { timeout: 5_000 },
+    );
     void chatPaneHarness.onSend!('prompt', [], []);
-    await waitFor(() => expect(sendOptions).not.toBeNull());
+    await waitFor(() => expect(sendOptions).not.toBeNull(), { timeout: 5_000 });
     sendOptions.handlers.onDelta(FORM_TURN_TEXT);
     sendOptions.handlers.onAgentEvent({ kind: 'text', text: FORM_TURN_TEXT });
     await waitFor(() => expect(textOf(assistantOf())).toBe(FORM_TURN_TEXT));
@@ -540,9 +557,16 @@ describe('OPEND-3230 a finished OD Next turn whose task waits on the user', () =
       });
 
       renderProjectView();
-      await waitFor(() => expect(chatPaneHarness.onSend).toBeTruthy());
+      await waitFor(
+        () => {
+          expect(chatPaneHarness.onSend).toBeTruthy();
+          expect(chatPaneHarness.loading).toBe(false);
+          expect(chatPaneHarness.sendDisabled).toBe(false);
+        },
+        { timeout: 5_000 },
+      );
       void chatPaneHarness.onSend!('prompt', [], []);
-      await waitFor(() => expect(sendOptions).not.toBeNull());
+      await waitFor(() => expect(sendOptions).not.toBeNull(), { timeout: 5_000 });
       for (const event of NON_TEXT) sendOptions.handlers.onAgentEvent(event);
       sendOptions.handlers.onDelta(FORM_TURN_TEXT);
       sendOptions.handlers.onAgentEvent({ kind: 'text', text: FORM_TURN_TEXT });

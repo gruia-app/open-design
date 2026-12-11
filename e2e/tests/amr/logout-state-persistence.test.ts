@@ -13,7 +13,7 @@ import { createSmokeSuite } from '@/vitest/suite';
 describe('AMR logout state persistence', () => {
   test('a previously working AMR session stops working after local logout and requires re-login', { timeout: 180_000 }, async () => {
     const suite = await createSmokeSuite('amr-logout-state-persistence');
-    const homeDir = join(suite.scratchDir, 'home-logout-state');
+    const homeDir = suite.isolatedHomeDir('home-logout-state');
 
     await suite.with.env({ HOME: homeDir, OPEN_DESIGN_AMR_PROFILE: 'local' }, async () => {
       await suite.with.toolsDev(async ({ webUrl }) => {
