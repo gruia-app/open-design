@@ -33,7 +33,10 @@ const globalState = globalThis as typeof globalThis & {
 };
 
 if (!globalState[TEST_DATA_DIR_SYMBOL]) {
-  globalState[TEST_DATA_DIR_SYMBOL] = mkdtempSync(path.join(tmpdir(), 'od-daemon-vitest-'));
+  // tests/global-setup.ts owns a per-run root and removes it on teardown;
+  // the exit handler below stays as a fallback when the root is absent.
+  const tmpRoot = process.env.OD_DAEMON_VITEST_TMP_ROOT || tmpdir();
+  globalState[TEST_DATA_DIR_SYMBOL] = mkdtempSync(path.join(tmpRoot, 'od-daemon-vitest-'));
 
   process.once('exit', () => {
     rmSync(globalState[TEST_DATA_DIR_SYMBOL]!, { force: true, recursive: true });
