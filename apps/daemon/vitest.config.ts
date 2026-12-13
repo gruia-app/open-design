@@ -7,6 +7,7 @@ export default defineConfig({
     // Keep files serial so fake agent binaries stay scoped to their tests.
     fileParallelism: false,
     include: ['tests/**/*.test.{ts,tsx,js,mjs,cjs}'],
+    globalSetup: ['tests/global-setup.ts'],
     setupFiles: ['tests/setup.ts'],
     testTimeout: 20_000,
   },
