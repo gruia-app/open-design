@@ -20,6 +20,14 @@ ci:
     enabled: true
   test_selection:
     mode: 'off'
+  # The test commands are independent processes. daemon and web dominate the
+  # stage (about 49 and 36 min serial), so each one is split into vitest shards
+  # that run as parallel lanes. Every shard runs its own vitest process with its
+  # own TMPDIR; the shards together cover every test file exactly once.
+  # Commands run in batches of max_concurrency, in the order listed below.
+  parallel_test_lanes:
+    enabled: true
+    max_concurrency: 4
 deploy:
   type: none
 health:
@@ -46,11 +54,21 @@ commands:
   typecheck:
   - pnpm typecheck
   test:
+  # Heavy packages first, split into shards (batch 1: daemon, batch 2: web, e2e).
+  - pnpm --filter @open-design/daemon test --shard=1/4
+  - pnpm --filter @open-design/daemon test --shard=2/4
+  - pnpm --filter @open-design/daemon test --shard=3/4
+  - pnpm --filter @open-design/daemon test --shard=4/4
+  - pnpm --filter @open-design/web test --shard=1/2
+  - pnpm --filter @open-design/web test --shard=2/2
+  # The e2e vitest suite drives a real headless Chromium (deck layout audit,
+  # Website Clone P0), so the browser must exist before it runs. The Jenkins
+  # worker has no sudo/apt, so install the browser only, without --with-deps.
+  # Install and run share one command so they stay in the same lane, in order.
+  - pnpm --filter @open-design/e2e exec playwright install chromium && pnpm --filter @open-design/e2e test
   - pnpm --filter @open-design/closure test
-  - pnpm --filter @open-design/daemon test
   - pnpm --filter @open-design/desktop test
   - pnpm --filter @open-design/packaged test
-  - pnpm --filter @open-design/web test
   - pnpm --filter @open-design/agui-adapter test
   - pnpm --filter @open-design/components test
   - pnpm --filter @open-design/contracts test
@@ -72,11 +90,6 @@ commands:
   - pnpm --filter @open-design/tools-pack test
   - pnpm --filter @open-design/tools-release test
   - pnpm --filter @open-design/tools-serve test
-  # The e2e vitest suite drives a real headless Chromium (deck layout audit,
-  # Website Clone P0), so the browser must exist before it runs. The Jenkins
-  # worker has no sudo/apt, so install the browser only, without --with-deps.
-  - pnpm --filter @open-design/e2e exec playwright install chromium
-  - pnpm --filter @open-design/e2e test
   build:
   - pnpm --filter @open-design/closure build
   - pnpm --filter @open-design/daemon build
