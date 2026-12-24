@@ -9,7 +9,9 @@ import type { ToolPackConfig } from "@/config/index.js";
 import { prepareResourceTree } from "@/win/resources.js";
 import type { WinPaths } from "@/win/types.js";
 
-const RESOURCE_TREE_CACHE_TEST_TIMEOUT_MS = 15_000;
+// These tests copy a whole Windows resource tree. On a shared, loaded runner one
+// took 20-40s in measured runs, so 15s failed on speed alone.
+const RESOURCE_TREE_CACHE_TEST_TIMEOUT_MS = 120_000;
 
 async function writeFakeOpenCodeCompanion(
   source: string,
