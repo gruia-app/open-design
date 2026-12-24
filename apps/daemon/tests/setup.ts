@@ -36,7 +36,23 @@ if (!globalState[TEST_DATA_DIR_SYMBOL]) {
   globalState[TEST_DATA_DIR_SYMBOL] = mkdtempSync(path.join(tmpdir(), 'od-daemon-vitest-'));
 
   process.once('exit', () => {
-    rmSync(globalState[TEST_DATA_DIR_SYMBOL]!, { force: true, recursive: true });
+    const dir = globalState[TEST_DATA_DIR_SYMBOL]!;
+    try {
+      rmSync(dir, { force: true, recursive: true });
+    } catch {
+      // Read-only trees (for example 0o555 OD Next run-input projections left
+      // behind by a killed run) make recursive rm fail with EACCES. Restore
+      // owner write bits once and retry; cleanup stays best-effort so it can
+      // never turn an otherwise green run into an unhandled error.
+      try {
+        if (process.platform !== 'win32') {
+          execFileSync('chmod', ['-R', 'u+rwX', dir], { stdio: 'ignore' });
+        }
+        rmSync(dir, { force: true, recursive: true });
+      } catch {
+        // Best effort only.
+      }
+    }
   });
 }
 

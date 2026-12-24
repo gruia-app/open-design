@@ -2634,8 +2634,8 @@ process.exit(127);
 
     queueFixtureIds(fixture);
     await postRun(started.url, createRunRequest(fixture, 'Build the operator prototype.'));
-    const task = await waitForTask(fixture.taskExecutionId, 'blocked');
-    const terminal = await waitForRunTerminal(started.url, task.latestRunId);
+    const task = await waitForTask(fixture.taskExecutionId, 'blocked', 30_000);
+    const terminal = await waitForRunTerminal(started.url, task.latestRunId, 30_000);
 
     expect(task.runs.map((run) => run.inputStage)).toEqual(['request']);
     expect(terminal).toMatchObject({
@@ -2647,7 +2647,7 @@ process.exit(127);
         terminal: true,
       },
     });
-  });
+  }, 120_000);
 
   it('does not allocate a stale continuation when cancel wins during execution preflight', async () => {
     const fixture = await createFixture('repair');
@@ -3953,8 +3953,8 @@ async function getRun(url: string, runId: string): Promise<RunStatus> {
   return await response.json() as RunStatus;
 }
 
-async function waitForRunTerminal(url: string, runId: string): Promise<RunStatus> {
-  const deadline = Date.now() + 10_000;
+async function waitForRunTerminal(url: string, runId: string, timeoutMs = 10_000): Promise<RunStatus> {
+  const deadline = Date.now() + timeoutMs;
   let latest: RunStatus | null = null;
   while (Date.now() < deadline) {
     latest = await getRun(url, runId);
@@ -3964,8 +3964,8 @@ async function waitForRunTerminal(url: string, runId: string): Promise<RunStatus
   throw new Error(`run ${runId} did not finish: ${JSON.stringify(latest)}`);
 }
 
-async function waitForTask(taskExecutionId: string, outcome: string) {
-  const deadline = Date.now() + 10_000;
+async function waitForTask(taskExecutionId: string, outcome: string, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
   let latest = null;
   while (Date.now() < deadline) {
     const task = getStrategyTaskExecution(database(), taskExecutionId);

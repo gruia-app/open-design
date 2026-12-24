@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, configure, getConfig, render, waitFor } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ProjectView } from '../../src/components/ProjectView';
 import type { ChatMessage } from '../../src/types';
 
@@ -36,6 +36,10 @@ const chatPaneHarness = vi.hoisted(() => ({
   ) => unknown),
   onStop: null as null | (() => void),
   messages: [] as ChatMessage[],
+  // What ProjectView tells the pane about its own readiness. A send made while
+  // either is still pending is refused without any effect.
+  sendDisabled: true,
+  loading: true,
 }));
 
 // Records the WHOLE open request, not just `openRequest.name`. Reading only
@@ -138,11 +142,17 @@ vi.mock('../../src/components/ChatPane', () => ({
     messages,
     onSend,
     onStop,
+    sendDisabled,
+    loading,
   }: {
     messages: ChatMessage[];
     onSend: typeof chatPaneHarness.onSend;
     onStop: typeof chatPaneHarness.onStop;
+    sendDisabled?: boolean;
+    loading?: boolean;
   }) => {
+    chatPaneHarness.sendDisabled = sendDisabled !== false;
+    chatPaneHarness.loading = loading === true;
     chatPaneHarness.messages = messages;
     chatPaneHarness.onSend = onSend;
     chatPaneHarness.onStop = onStop;
@@ -230,6 +240,46 @@ type Handlers = {
   onError: (error: Error) => Promise<void>;
 };
 
+// The daemon stores every message ProjectView saves and returns it on the next
+// read. ProjectView re-reads the conversation 150 ms after a run completes. A
+// fixed empty list answered that read as if the turn had never been saved, and
+// on a slow machine it arrived before the artifacts opened and wiped the turn's
+// assistant message, so the open was skipped.
+const persistedMessages = new Map<string, ChatMessage>();
+function installMessageStore(): void {
+  persistedMessages.clear();
+  saveMessage.mockImplementation(async (_projectId: string, _conversationId: string, message: ChatMessage) => {
+    persistedMessages.set(message.id, { ...message });
+  });
+  listMessages.mockImplementation(async () => [...persistedMessages.values()]);
+}
+
+// ProjectView creates the pane before the conversation has loaded. A send made
+// then is either refused or has its turn wiped when the load finishes. Waiting
+// only for `onSend` to exist was a race that a loaded machine loses; wait until
+// the pane says it can really send.
+async function waitForSendReady(): Promise<void> {
+  await waitFor(() => {
+    // Before the conversation exists the pane reports "not loading, not
+    // disabled" simply because there is nothing to load yet; reading the
+    // conversation's messages is what proves it exists.
+    expect(listMessages).toHaveBeenCalled();
+    expect(chatPaneHarness.onSend).toBeTruthy();
+    expect(chatPaneHarness.loading).toBe(false);
+    expect(chatPaneHarness.sendDisabled).toBe(false);
+  });
+}
+
+// `streamViaDaemon` starts before React has rendered the new turn. Finishing the
+// run in that gap makes ProjectView look for the turn's assistant message,
+// not find it yet, and skip the open. A real run lasts far longer than a render.
+// Wait until the pane shows the turn, as it would by the time a run ends.
+async function waitForTurnRendered(): Promise<void> {
+  await waitFor(() => {
+    expect(chatPaneHarness.messages.some((message) => message.role === 'assistant')).toBe(true);
+  });
+}
+
 async function runTurn(options: {
   beforeFiles: unknown[];
   afterFiles: unknown[];
@@ -237,7 +287,7 @@ async function runTurn(options: {
   doneText?: string;
 }): Promise<void> {
   listConversations.mockResolvedValue([{ id: 'conv-1', title: 'Conversation' }]);
-  listMessages.mockResolvedValue([]);
+  installMessageStore();
   fetchPreviewComments.mockResolvedValue([]);
   loadTabs.mockResolvedValue({ tabs: [], activeTabId: null });
   fetchLiveArtifacts.mockResolvedValue([]);
@@ -245,7 +295,12 @@ async function runTurn(options: {
   fetchDesignSystem.mockResolvedValue(null);
   getTemplate.mockResolvedValue(null);
   listActiveChatRuns.mockResolvedValue([]);
-  fetchProjectFiles.mockResolvedValue(options.beforeFiles);
+  // The project's files are "before" until the turn is sent and "after" from
+  // then on. Swapping the mock by hand while the view was still mounting let a
+  // late mount-time read return the finished files, so the pre-turn snapshot
+  // already contained them and nothing counted as produced.
+  let turnSent = false;
+  fetchProjectFiles.mockImplementation(async () => (turnSent ? options.afterFiles : options.beforeFiles));
 
   let handlers: Handlers | null = null;
   streamViaDaemon.mockImplementation(async (streamOptions: any) => {
@@ -255,15 +310,15 @@ async function runTurn(options: {
   });
 
   renderProjectView({ resolvedDir: '/tmp/projects/project-1', metadata: options.metadata });
-  await waitFor(() => expect(chatPaneHarness.onSend).toBeTruthy());
+  await waitForSendReady();
   await waitFor(() => expect(fetchProjectFiles).toHaveBeenCalled());
 
-  // Every read after the turn starts sees the finished set of files. The
-  // pre-turn snapshot is already captured by the send above.
-  fetchProjectFiles.mockResolvedValue(options.afterFiles);
-
+  // The send takes its pre-turn snapshot synchronously, so every read after
+  // this call sees the finished set of files.
   void chatPaneHarness.onSend!('Generate four images', [], []);
+  turnSent = true;
   await waitFor(() => expect(handlers).toBeTruthy());
+  await waitForTurnRendered();
   handlers!.onDone(options.doneText ?? 'Done.');
 }
 
@@ -274,12 +329,29 @@ const IMAGE_TURN_FILES = [
   { name: 'image-04.png', path: 'image-04.png', size: 13, mtime: 1_004, kind: 'image', mime: 'image/png' },
 ];
 
+// Rendering the whole ProjectView and flushing its async mounts takes a few
+// seconds on a loaded runner. The shared 3s waitFor / 5s test limits are
+// tighter than that, so this file raises both. Real failures still fail: the
+// waits only get longer, the assertions stay the same.
+const SLOW_RENDER_WAIT_MS = 20_000;
+const SLOW_RENDER_TEST_TIMEOUT_MS = 60_000;
+vi.setConfig({ testTimeout: SLOW_RENDER_TEST_TIMEOUT_MS });
+const sharedAsyncUtilTimeout = getConfig().asyncUtilTimeout;
+beforeAll(() => {
+  configure({ asyncUtilTimeout: SLOW_RENDER_WAIT_MS });
+});
+afterAll(() => {
+  configure({ asyncUtilTimeout: sharedAsyncUtilTimeout });
+});
+
 describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
     chatPaneHarness.onSend = null;
     chatPaneHarness.onStop = null;
+    chatPaneHarness.sendDisabled = true;
+    chatPaneHarness.loading = true;
     chatPaneHarness.messages = [];
     workspaceHarness.tabsState = { tabs: [], active: null };
     workspaceHarness.onTabsStateChange = null;
@@ -347,7 +419,7 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
 
   function prepareFocusScenario() {
     listConversations.mockResolvedValue([{ id: 'conv-1', title: 'Pokemon app' }]);
-    listMessages.mockResolvedValue([]);
+    installMessageStore();
     fetchPreviewComments.mockResolvedValue([]);
     loadTabs.mockResolvedValue({ tabs: [], active: null, hasSavedState: false });
     fetchLiveArtifacts.mockResolvedValue([]);
@@ -375,8 +447,10 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
       });
       renderProjectView();
       await waitFor(() => expect(workspaceHarness.tabsState.active).toBe(notes.name));
+      await waitForSendReady();
       void chatPaneHarness.onSend!('Create the reference image and then focus the final page.', [], []);
       await waitFor(() => expect(handlers).toBeTruthy());
+      await waitForTurnRendered();
 
       const firstFile = scenario === 'newer-image-focus' ? finalPage : referenceImage;
       const newerFile = scenario === 'newer-image-focus' ? referenceImage : finalPage;
@@ -430,8 +504,10 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
       });
       renderProjectView();
       await waitFor(() => expect(workspaceHarness.tabsState.active).toBe(notes.name));
+      await waitForSendReady();
       void chatPaneHarness.onSend!('Build a Pokemon app', [], []);
       await waitFor(() => expect(handlers).toBeTruthy());
+      await waitForTurnRendered();
       let releaseImageRead!: (files: unknown[]) => void;
       fetchProjectFiles.mockReturnValueOnce(new Promise(resolve => { releaseImageRead = resolve; }));
       await act(async () => {
@@ -479,8 +555,10 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
       });
       renderProjectView({ resolvedDir: '/tmp/projects/project-1' });
       await waitFor(() => expect(workspaceHarness.tabsState.active).toBe(notes.name));
+      await waitForSendReady();
       void chatPaneHarness.onSend!('Create the preview image and then the final lesson page.', [], []);
       await waitFor(() => expect(handlers).toBeTruthy());
+      await waitForTurnRendered();
       // The native files DTO stamps the actual write during this run. A stale
       // fixture mtime would bypass the Write path's turn-window attribution.
       const writtenImage = { ...referenceImage, mtime: Date.now() };

@@ -28,7 +28,7 @@ import {
   type SidecarResources,
   type SidecarStamp,
 } from "../src/index.js";
-import { retireSidecarGeneration, sidecarGenerationRef } from "../src/generation.js";
+import { describeSidecarGeneration, retireSidecarGeneration, sidecarGenerationRef } from "../src/generation.js";
 import { collectSidecarGenerationPids } from "../src/process-tree.js";
 import { resolvePrivateIpcPath } from "../src/stamp.js";
 
@@ -449,6 +449,14 @@ describe("server-side atomic operations", () => {
         resources: { dataRoot: join(root, "data"), ownerPid: null, port: 0, runtimeRoot: join(root, "runtime") },
         stamp: ownerStamp,
       });
+      // launchSidecar returns as soon as the process is spawned, not when the
+      // generation answers. On a loaded machine the owner can still be starting
+      // when the convergence below begins; it then sees no owner, launches again
+      // and reports 2 attempts. The test is about converging on an owner that
+      // already exists, so wait until that owner is ready first.
+      await vi.waitFor(async () => {
+        expect((await describeSidecarGeneration(ownerStamp))?.ready).toBe(true);
+      }, { interval: 100, timeout: 30_000 });
       const result = await convergeSidecarLaunch({
         args: ["--import", "tsx", fixture],
         command: process.execPath,
@@ -463,7 +471,7 @@ describe("server-side atomic operations", () => {
       await stopSidecars([{ stamp: requestedStamp }, { stamp: ownerStamp }]).catch(() => undefined);
       await rm(root, { force: true, recursive: true });
     }
-  }, 15_000);
+  }, 60_000);
 
   it("retries a launcher generation retired by a competing lifecycle operation", async () => {
     const fixture = fileURLToPath(new URL("./fixtures/converging-launcher.ts", import.meta.url));

@@ -57,9 +57,18 @@ async function buildFixtureTarball(args: {
   const stream = tarCreate(
     { cwd: tmp, gzip: true },
     [args.rootPrefix],
-  ) as unknown as NodeJS.ReadableStream;
+  );
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
   await rm(tmp, { recursive: true, force: true });
   return Buffer.concat(chunks);
 }

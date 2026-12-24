@@ -97,7 +97,11 @@ async function mountConversationApp(
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     base,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      }),
   };
 }
 
@@ -202,7 +206,11 @@ async function mountProjectApp(
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     base,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      }),
   };
 }
 
@@ -243,6 +251,7 @@ describe('DELETE conversation cancels its active runs (#5468)', () => {
         method: 'DELETE',
       });
       expect(res.status).toBe(200);
+      await res.text();
     } finally {
       await app.close();
     }
@@ -278,6 +287,7 @@ describe('DELETE conversation cancels its active runs (#5468)', () => {
     try {
       const res = await fetch(`${app.base}/api/projects/p1/conversations/c1`, { method: 'DELETE' });
       expect(res.status).toBe(200);
+      await res.text();
     } finally {
       await app.close();
     }
@@ -320,7 +330,9 @@ describe('DELETE conversation cancels its active runs (#5468)', () => {
           body: JSON.stringify({ role: 'user', content: 'must stay internal' }),
         }),
       ]) {
-        expect((await request).status).toBe(404);
+        const response = await request;
+        expect(response.status).toBe(404);
+        await response.text();
       }
     } finally {
       await app.close();
@@ -358,6 +370,7 @@ describe('DELETE project cancels its active runs (#5468)', () => {
     try {
       const res = await fetch(`${app.base}/api/projects/p1`, { method: 'DELETE' });
       expect(res.status).toBe(200);
+      await res.text();
     } finally {
       await app.close();
     }

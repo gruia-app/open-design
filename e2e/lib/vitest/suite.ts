@@ -1,5 +1,6 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 import { expect } from 'vitest';
@@ -23,6 +24,12 @@ export type SmokeSuite = {
   amr: SmokeSuiteAmr;
   codexHomeDir: string;
   dataDir: string;
+  /**
+   * HOME for tests that isolate it. It lives outside the repo because Next.js
+   * never infers a workspace root that contains HOME, and would then reject the
+   * tools-dev distDir under `.tmp/e2e`.
+   */
+  isolatedHomeDir: (label: string) => string;
   namespace: string;
   report: E2eReport;
   root: string;
@@ -105,6 +112,7 @@ export async function createSmokeSuite(
   const codexHomeDir = join(scratchDir, 'codex-home');
   const toolsDevRoot = join(scratchDir, 'tools-dev');
   const dataDir = options.dataDir ?? join(scratchDir, 'data');
+  const homeRoot = join(tmpdir(), 'od-e2e-home', namespace);
   const [amrApiPort, amrLinkPort] = await allocateDistinctPorts(2);
 
   await mkdir(reportDir, { recursive: true });
@@ -133,6 +141,7 @@ export async function createSmokeSuite(
     },
     codexHomeDir,
     dataDir,
+    isolatedHomeDir: (label) => join(homeRoot, sanitizeSegment(label)),
     namespace,
     report,
     root,
@@ -155,12 +164,14 @@ export async function createSmokeSuite(
 
       if (result.success) {
         await rm(scratchDir, { force: true, recursive: true });
+        await rm(homeRoot, { force: true, recursive: true });
         return report.root;
       }
 
       await report.json('failure/preserved-site.json', {
         diagnostics: result.diagnostics ?? null,
         error: formatUnknown(result.error),
+        preservedHomeRoot: homeRoot,
         preservedScratchDir: scratchDir,
       });
       return report.root;

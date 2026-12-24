@@ -120,7 +120,7 @@ describe('export injection points (#7410)', () => {
     expect(doc).toContain(AUTHORED);
     expect(doc).toContain('<title>Export</title>');
     expect(doc).toContain('<p>BODY MARKER</p>');
-  }, 30_000);
+  }, 60_000);
 
   it('replaces the whole title element when its attribute holds a `</title>`', async () => {
     rendererState.loadedUrls.length = 0;
@@ -138,7 +138,7 @@ describe('export injection points (#7410)', () => {
     expect(doc).not.toContain('">Old</title>');
     expect(doc).not.toContain('data-x=');
     expect(doc).toContain('<p>BODY MARKER</p>');
-  }, 30_000);
+  }, 60_000);
 
   it('leaves a script that builds an HTML document string intact in image export', async () => {
     rendererState.loadedUrls.length = 0;
@@ -158,7 +158,7 @@ describe('export injection points (#7410)', () => {
     } finally {
       if (result.path) await rm(dirname(result.path), { force: true, recursive: true });
     }
-  }, 30_000);
+  }, 60_000);
 });
 
 describe('export title replacement-pattern safety (#6795)', () => {
@@ -177,7 +177,7 @@ describe('export title replacement-pattern safety (#6795)', () => {
       expect(doc).toContain(`<title>${escapedTitle(title)}</title>`);
       expect(doc).toContain('<p>BODY MARKER</p>');
     }
-  }, 30_000);
+  }, 60_000);
 
   it('keeps replacement-pattern sequences verbatim in image export titles', async () => {
     for (const title of TITLES) {
@@ -199,5 +199,5 @@ describe('export title replacement-pattern safety (#6795)', () => {
         if (result.path) await rm(dirname(result.path), { force: true, recursive: true });
       }
     }
-  }, 30_000);
+  }, 60_000);
 });

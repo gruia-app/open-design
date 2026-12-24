@@ -50,7 +50,46 @@ export interface RegisterBundledPluginsInput {
     marketplaceTrust: MarketplaceTrust;
     entryNamePrefix: string;
   };
+  // Optional per-process memo of the filesystem walk. See
+  // `BundledPluginScanCache`. Omit it to re-read the tree on every call.
+  scanCache?: BundledPluginScanCache;
 }
+
+/**
+ * Memo of the bundled-tree walk (manifest parse + content digest), keyed by
+ * bundled root.
+ *
+ * Invariant: the bundled tree is part of the daemon image, so its bytes are
+ * fixed for the life of one process. A production daemon boots once per
+ * process and gains nothing from this memo. A process that boots the server
+ * more than once (the daemon test suite boots it hundreds of times) reads and
+ * hashes the whole tree only on the first boot. The SQLite side (upsert,
+ * timestamps, digest column, prune) still runs on every call, because the
+ * database can change between boots even when the tree cannot.
+ *
+ * Callers that mutate a bundled root between calls must not pass a cache.
+ */
+export interface BundledPluginScanCache {
+  readonly scans: Map<string, Promise<BundledTreeScan>>;
+}
+
+export function createBundledPluginScanCache(): BundledPluginScanCache {
+  return { scans: new Map() };
+}
+
+export type BundledFolderScan =
+  | { kind: 'unsafe-id'; rawFolderId: string }
+  | { kind: 'parse-failed'; rawFolderId: string; folderId: string; errors: string[] }
+  | { kind: 'strategy'; rawFolderId: string; folderId: string; errors: string[] | null }
+  | {
+    kind: 'plugin';
+    folderId: string;
+    record: InstalledPluginRecord;
+    contentDigest: string;
+  };
+
+// `null` means the bundled root does not exist.
+export type BundledTreeScan = BundledFolderScan[] | null;
 
 export interface RegisterBundledPluginsResult {
   registered: InstalledPluginRecord[];
@@ -64,25 +103,55 @@ const SAFE_BASENAME = /^[a-z0-9][a-z0-9._-]*$/;
 export async function registerBundledPlugins(
   input: RegisterBundledPluginsInput,
 ): Promise<RegisterBundledPluginsResult> {
+  const scan = await scanBundledTreeCached(input.bundledRoot, input.scanCache);
+  if (scan === null) {
+    // A missing bundledRoot is a packaging problem, not a removal of
+    // every bundled plugin — never prune on this path.
+    return { registered: [], pruned: [], warnings: [] };
+  }
+
   const out: InstalledPluginRecord[] = [];
   const warnings: string[] = [];
   // Every bundled folder we attempted this walk — including ones that
   // failed to parse. Pruning keys off this set so a folder that still
   // ships but has a broken manifest is warned about, not deleted.
   const seenFolderIds = new Set<string>();
+  for (const folder of scan) {
+    applyFolderScan({ folder, out, warnings, seenFolderIds, input });
+  }
 
+  const pruned = pruneRemovedBundledPlugins(input.db, seenFolderIds);
+  return { registered: out, pruned, warnings };
+}
+
+function scanBundledTreeCached(
+  bundledRoot: string,
+  cache: BundledPluginScanCache | undefined,
+): Promise<BundledTreeScan> {
+  if (!cache) return scanBundledTree(bundledRoot);
+  const key = path.resolve(bundledRoot);
+  const cached = cache.scans.get(key);
+  if (cached) return cached;
+  const pending = scanBundledTree(bundledRoot);
+  cache.scans.set(key, pending);
+  // A failed walk is not a fact about the image; let the next boot retry.
+  pending.catch(() => {
+    if (cache.scans.get(key) === pending) cache.scans.delete(key);
+  });
+  return pending;
+}
+
+// Filesystem half of the walker: no database access.
+async function scanBundledTree(bundledRoot: string): Promise<BundledTreeScan> {
   let topLevel;
   try {
-    topLevel = await fsp.readdir(input.bundledRoot, { withFileTypes: true });
+    topLevel = await fsp.readdir(bundledRoot, { withFileTypes: true });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      // A missing bundledRoot is a packaging problem, not a removal of
-      // every bundled plugin — never prune on this path.
-      return { registered: [], pruned: [], warnings: [] };
-    }
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
 
+  const scans: BundledFolderScan[] = [];
   for (const tier of topLevel) {
     if (!tier.isDirectory()) continue;
     // Two layouts are supported:
@@ -92,11 +161,11 @@ export async function registerBundledPlugins(
     //   - plugins/_official/bundles/<id>/       — bundle subtree
     // We try the direct shape first, then recurse one level if the
     // tier directory itself isn't a manifest folder.
-    const tierAbs = path.join(input.bundledRoot, tier.name);
+    const tierAbs = path.join(bundledRoot, tier.name);
     const tierManifest = path.join(tierAbs, 'open-design.json');
     if (await pathExists(tierManifest)) {
       // Direct: <bundledRoot>/<plugin-id>/open-design.json
-      await registerOne({ folder: tierAbs, folderId: tier.name, out, warnings, seenFolderIds, input });
+      scans.push(await scanOne(tierAbs, tier.name));
       continue;
     }
     let inner;
@@ -110,12 +179,10 @@ export async function registerBundledPlugins(
       const folder = path.join(tierAbs, entry.name);
       const manifest = path.join(folder, 'open-design.json');
       if (!(await pathExists(manifest))) continue;
-      await registerOne({ folder, folderId: entry.name, out, warnings, seenFolderIds, input });
+      scans.push(await scanOne(folder, entry.name));
     }
   }
-
-  const pruned = pruneRemovedBundledPlugins(input.db, seenFolderIds);
-  return { registered: out, pruned, warnings };
+  return scans;
 }
 
 // Bundled rows mirror the bundled tree: spec §23 promises that bundled
@@ -204,53 +271,80 @@ function setBundledContentDigest(db: SqliteDb, id: string, digest: string): void
   db.prepare(`UPDATE installed_plugins SET bundled_content_digest = ? WHERE id = ?`).run(digest, id);
 }
 
-async function registerOne(args: {
-  folder: string;
-  folderId: string;
-  out: InstalledPluginRecord[];
-  warnings: string[];
-  seenFolderIds: Set<string>;
-  input: RegisterBundledPluginsInput;
-}): Promise<void> {
-  const folderId = args.folderId.toLowerCase();
-  if (!SAFE_BASENAME.test(folderId)) {
-    args.warnings.push(`bundled folder name ${args.folderId} is not a safe id; skipped`);
-    return;
-  }
-  args.seenFolderIds.add(folderId);
+async function scanOne(folder: string, rawFolderId: string): Promise<BundledFolderScan> {
+  const folderId = rawFolderId.toLowerCase();
+  if (!SAFE_BASENAME.test(folderId)) return { kind: 'unsafe-id', rawFolderId };
   const probe = await resolvePluginFolder({
-    folder:     args.folder,
+    folder,
     folderId,
     sourceKind: 'bundled',
-    source:     args.folder,
+    source:     folder,
     // Ship the manifest under trust='bundled' per spec §23.3.4.
     // apply.ts coerces this to 'trusted' at apply time so the snapshot
     // contract stays binary; the source-of-truth for "this came from
     // the daemon image" is the source_kind column.
     trust: 'bundled',
   });
-  if (!probe.ok) {
-    args.warnings.push(`bundled plugin ${args.folderId} failed to parse: ${probe.errors.join('; ')}`);
-    return;
-  }
+  if (!probe.ok) return { kind: 'parse-failed', rawFolderId, folderId, errors: probe.errors };
   const strategy = inspectBundledStrategyProvenanceV2(probe.record);
   if (strategy.kind !== 'none') {
+    return {
+      kind: 'strategy',
+      rawFolderId,
+      folderId,
+      errors: strategy.kind === 'invalid' ? strategy.errors : null,
+    };
+  }
+  return {
+    kind: 'plugin',
+    folderId,
+    record: probe.record,
+    contentDigest: await computeBundledContentDigest(folder),
+  };
+}
+
+// Database half of the walker: runs on every call, cached scan or not.
+function applyFolderScan(args: {
+  folder: BundledFolderScan;
+  out: InstalledPluginRecord[];
+  warnings: string[];
+  seenFolderIds: Set<string>;
+  input: RegisterBundledPluginsInput;
+}): void {
+  const { folder } = args;
+  if (folder.kind === 'unsafe-id') {
+    args.warnings.push(`bundled folder name ${folder.rawFolderId} is not a safe id; skipped`);
+    return;
+  }
+  if (folder.kind === 'parse-failed') {
+    args.seenFolderIds.add(folder.folderId);
+    args.warnings.push(`bundled plugin ${folder.rawFolderId} failed to parse: ${folder.errors.join('; ')}`);
+    return;
+  }
+  if (folder.kind === 'strategy') {
     // Strategy packages are shipped bytes, not ordinary plugins. Until a
     // hash-gated activation owner exists, keeping the id out of `present`
     // both prevents first-boot registration and prunes a row left by an
     // earlier build that treated the package as a catalog scenario.
-    args.seenFolderIds.delete(folderId);
-    if (strategy.kind === 'invalid') {
+    args.seenFolderIds.delete(folder.folderId);
+    if (folder.errors) {
       args.warnings.push(
-        `bundled strategy ${args.folderId} failed to parse: ${strategy.errors.join('; ')}`,
+        `bundled strategy ${folder.rawFolderId} failed to parse: ${folder.errors.join('; ')}`,
       );
     }
     return;
   }
-  let record = withMarketplaceProvenance(probe.record, args.input.marketplaceProvenance);
+  args.seenFolderIds.add(folder.folderId);
+  // A cached scan is shared across boots: copy it, and stamp this boot's
+  // time as registry.ts does for a freshly resolved record.
+  const now = Date.now();
+  let record = withMarketplaceProvenance(
+    { ...structuredClone(folder.record), installedAt: now, updatedAt: now },
+    args.input.marketplaceProvenance,
+  );
   // This walker re-runs on every daemon boot (it's how bundled plugins pick up
   // an upgrade without a boot flag), so `record` always carries a fresh
-  // `installedAt`/`updatedAt` stamped at construction time (registry.ts). If
+  // `installedAt`/`updatedAt` stamped above. If
   // nothing about this plugin actually changed since last boot, keep the
   // existing timestamps instead of overwriting them with "now" — otherwise
   // every restart resets the ENTIRE bundled catalog's `updatedAt` to the same
@@ -264,7 +358,7 @@ async function registerOne(args: {
   // fields), so a prose-only SKILL.md edit would be invisible to a
   // manifest-equality check while still being a real content change.
   const existing = getInstalledPlugin(args.input.db, record.id);
-  const contentDigest = await computeBundledContentDigest(args.folder);
+  const contentDigest = folder.contentDigest;
   const existingDigest = existing ? getBundledContentDigest(args.input.db, record.id) : null;
   if (existing && existingDigest === contentDigest) {
     record = { ...record, installedAt: existing.installedAt, updatedAt: existing.updatedAt };

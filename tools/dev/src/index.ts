@@ -71,6 +71,7 @@ import {
 import { rewriteCliArgsForDefaultStart } from "./cli-args.js";
 import { ensureDaemonGateForDesktop } from "./desktop-auth-gate.js";
 import { loadWorkspaceLocalEnv } from "./local-env.js";
+import { nextWorkspaceRootEnv } from "./next-workspace-root.js";
 import { resolveSharedPortsFromRunningState } from "./shared-ports.js";
 
 type CliOptions = ToolDevOptions & {
@@ -460,6 +461,7 @@ async function spawnWebRuntime(config: ToolDevConfig, options: CliOptions): Prom
           path.join(config.workspaceRoot, "apps/web/node_modules"),
           path.join(config.workspaceRoot, "node_modules"),
         ]),
+        ...nextWorkspaceRootEnv(config.workspaceRoot),
         [SIDECAR_ENV.DAEMON_PORT]: daemonPort,
         [SIDECAR_ENV.WEB_DIST_DIR]: config.apps.web.nextDistDir,
         [SIDECAR_ENV.WEB_TSCONFIG_PATH]: config.apps.web.nextTsconfigPath,

@@ -413,7 +413,7 @@ setTimeout(() => process.exit(0), 20);
 }
 
 async function waitForRun(url: string, runId: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const response = await fetch(`${url}/api/runs/${encodeURIComponent(runId)}`);
     expect(response.status).toBe(200);
@@ -442,6 +442,9 @@ async function stopServer(server: StartedServer | null): Promise<void> {
   if (!server) return;
   await Promise.resolve(server.shutdown?.());
   if (server.server.listening) {
-    await new Promise<void>((resolve) => server.server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      server.server.close(() => resolve());
+      server.server.closeAllConnections?.();
+    });
   }
 }

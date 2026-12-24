@@ -144,26 +144,49 @@ const CHROME_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
 ];
-const CHROME = CHROME_CANDIDATES.find((p) => existsSync(p)) ?? null;
+// `OD_CHROME_PATH` lets a runner without a system Chrome point at its own build.
+const CHROME_OVERRIDE = process.env.OD_CHROME_PATH && existsSync(process.env.OD_CHROME_PATH)
+  ? process.env.OD_CHROME_PATH
+  : null;
+const CHROME = CHROME_OVERRIDE ?? CHROME_CANDIDATES.find((p) => existsSync(p)) ?? null;
 
 const MEASURE_IN_CHROME = `
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const PORT = Number(process.env.GAP_PORT);
+// Port 0 lets Chrome pick a free port itself and report it in DevToolsActivePort,
+// so two runs on one machine (or a stale Chrome) cannot collide on a fixed port.
+// --no-sandbox / --disable-dev-shm-usage: CI containers and sandboxed runners
+// often cannot create Chrome's sandbox or have a tiny /dev/shm, and Chrome then
+// exits at once. The page here is our own generated markup, so this is safe.
+const chromeErr = [];
 const chrome = spawn(process.env.GAP_CHROME, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+  '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking',
   '--hide-scrollbars', '--force-color-profile=srgb', '--window-size=1200,1000',
-  '--remote-debugging-port=' + PORT, '--user-data-dir=' + process.env.GAP_PROFILE, 'about:blank',
-], { stdio: 'ignore' });
+  '--remote-debugging-port=0', '--user-data-dir=' + process.env.GAP_PROFILE, 'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+chrome.stderr.on('data', (d) => { if (chromeErr.join('').length < 4000) chromeErr.push(String(d)); });
+let exited = null;
+chrome.on('exit', (code, sig) => { exited = 'exit code=' + code + ' signal=' + sig; });
 let url = null;
-for (let i = 0; i < 80 && !url; i += 1) {
+// Up to 60s: a loaded runner can take far longer than 20s to bring Chrome up.
+const deadline = Date.now() + 60000;
+while (!url && !exited && Date.now() < deadline) {
   try {
-    const list = await (await fetch('http://127.0.0.1:' + PORT + '/json')).json();
-    url = list.find((x) => x.type === 'page')?.webSocketDebuggerUrl ?? null;
+    const portFile = readFileSync(process.env.GAP_PROFILE + '/DevToolsActivePort', 'utf8');
+    const port = Number(portFile.split('\\n')[0]);
+    if (port > 0) {
+      const list = await (await fetch('http://127.0.0.1:' + port + '/json')).json();
+      url = list.find((x) => x.type === 'page')?.webSocketDebuggerUrl ?? null;
+    }
   } catch {}
   if (!url) await sleep(250);
 }
-if (!url) { chrome.kill('SIGKILL'); throw new Error('headless chrome did not come up'); }
+if (!url) {
+  chrome.kill('SIGKILL');
+  throw new Error('headless chrome did not come up (' + (exited ?? 'timed out after 60s') + '): ' + chromeErr.join('').slice(0, 1500));
+}
 const sock = new WebSocket(url);
 await new Promise((r) => sock.addEventListener('open', r));
 let seq = 0;
@@ -197,13 +220,12 @@ process.stdout.write('GAP_JSON:' + out.result.value);
 function measureInChrome(file: string, expression: string): Record<string, CaseGeometry> {
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', MEASURE_IN_CHROME], {
     encoding: 'utf-8',
-    timeout: 120_000,
+    timeout: 140_000,
     env: {
       ...process.env,
       GAP_CHROME: CHROME!,
       GAP_FILE: file,
       GAP_EXPR: expression,
-      GAP_PORT: String(9550 + (process.pid % 90)),
       GAP_PROFILE: mkdtempSync(join(tmpdir(), 'gap-chrome-')),
     },
   });

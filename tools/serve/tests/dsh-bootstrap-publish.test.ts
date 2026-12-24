@@ -7,6 +7,13 @@ import { describe, expect, it } from "vitest";
 
 import { startReleaseStorageFixtureServer } from "../src/release-storage-fixture.js";
 
+const LANDING_PS1_URL = "https://open-design.ai/install-dsh.ps1?version=1";
+const CMD_SOURCE = `@echo off\r\nInvoke-WebRequest '${LANDING_PS1_URL}'\r\n`;
+
+function expectedMaterializedCmd(version: string): string {
+  return CMD_SOURCE.replace(LANDING_PS1_URL, `https://releases.example.test/bootstrap/dsh/${version}/install-dsh.ps1`);
+}
+
 function runPublisher(repoRoot: string, env: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(
@@ -39,7 +46,7 @@ describe("DeepSeek Harness bootstrap publisher", () => {
     const sourceDir = await mkdtemp(join(tmpdir(), "od-dsh-bootstrap-publish-"));
     const server = await startReleaseStorageFixtureServer();
     const files = {
-      "install-dsh.cmd": "@echo off\r\necho cmd\r\n",
+      "install-dsh.cmd": CMD_SOURCE,
       "install-dsh.ps1": "Write-Host 'powershell'\n",
       "install-dsh.sh": "#!/usr/bin/env sh\necho posix\n",
     };
@@ -68,11 +75,11 @@ describe("DeepSeek Harness bootstrap publisher", () => {
         "bootstrap/dsh/v1/install-dsh.ps1",
         "bootstrap/dsh/v1/install-dsh.sh",
       ]);
-      for (const [name, body] of Object.entries(files)) {
-        expect(server.getObject(`bootstrap/dsh/v1/${name}`)?.toString("utf8")).toBe(body);
-      }
+      expect(server.getObject("bootstrap/dsh/v1/install-dsh.cmd")?.toString("utf8")).toBe(expectedMaterializedCmd("v1"));
+      expect(server.getObject("bootstrap/dsh/v1/install-dsh.ps1")?.toString("utf8")).toBe(files["install-dsh.ps1"]);
+      expect(server.getObject("bootstrap/dsh/v1/install-dsh.sh")?.toString("utf8")).toBe(files["install-dsh.sh"]);
       expect(server.getObject("bootstrap/dsh/v1/SHA256SUMS")?.toString("utf8")).toMatch(
-        /^[a-f0-9]{64}  install-dsh\.cmd\n[a-f0-9]{64}  install-dsh\.ps1\n[a-f0-9]{64}  install-dsh\.sh\n$/,
+        /^[a-f0-9]{64}  install-dsh\.ps1\n[a-f0-9]{64}  install-dsh\.sh\n[a-f0-9]{64}  install-dsh\.cmd\n$/,
       );
       expect(JSON.parse(server.getObject("bootstrap/dsh/latest.json")?.toString("utf8") ?? "{}")).toMatchObject({
         version: "v1",
@@ -89,18 +96,24 @@ describe("DeepSeek Harness bootstrap publisher", () => {
       await writeFile(join(sourceDir, "install-dsh.sh"), changedShell, "utf8");
       const rolled = await runPublisher(repoRoot, env);
       expect(rolled).toContain("https://releases.example.test/bootstrap/dsh/v2/install-dsh.sh");
+      expect(server.getObject("bootstrap/dsh/v2/install-dsh.cmd")?.toString("utf8")).toBe(expectedMaterializedCmd("v2"));
       expect(server.getObject("bootstrap/dsh/v2/install-dsh.sh")?.toString("utf8")).toBe(changedShell);
       expect(server.getObject("bootstrap/dsh/v1/install-dsh.sh")?.toString("utf8")).toBe(files["install-dsh.sh"]);
       expect(JSON.parse(server.getObject("bootstrap/dsh/latest.json")?.toString("utf8") ?? "{}")).toMatchObject({
         version: "v2",
       });
 
-      // Rolling back to the earlier bytes reuses the version that already holds
-      // them rather than minting a third copy.
+      // Rolling back to the earlier bytes mints a fresh version above latest so
+      // the monotonic latest.json pointer moves forward instead of rewinding.
       await writeFile(join(sourceDir, "install-dsh.sh"), files["install-dsh.sh"], "utf8");
       const rolledBack = await runPublisher(repoRoot, env);
-      expect(rolledBack).toContain("https://releases.example.test/bootstrap/dsh/v1/install-dsh.sh");
-      expect(server.listObjectKeys()).not.toContain("bootstrap/dsh/v3/SHA256SUMS");
+      expect(rolledBack).toContain("https://releases.example.test/bootstrap/dsh/v3/install-dsh.sh");
+      expect(server.getObject("bootstrap/dsh/v3/install-dsh.cmd")?.toString("utf8")).toBe(expectedMaterializedCmd("v3"));
+      expect(server.getObject("bootstrap/dsh/v3/install-dsh.sh")?.toString("utf8")).toBe(files["install-dsh.sh"]);
+      expect(server.listObjectKeys()).toContain("bootstrap/dsh/v3/SHA256SUMS");
+      expect(JSON.parse(server.getObject("bootstrap/dsh/latest.json")?.toString("utf8") ?? "{}")).toMatchObject({
+        version: "v3",
+      });
     } finally {
       await server.close();
       await rm(sourceDir, { force: true, recursive: true });
@@ -113,7 +126,7 @@ describe("DeepSeek Harness bootstrap publisher", () => {
     const server = await startReleaseStorageFixtureServer();
     await Promise.all(
       Object.entries({
-        "install-dsh.cmd": "@echo off\r\necho cmd\r\n",
+        "install-dsh.cmd": CMD_SOURCE,
         "install-dsh.ps1": "Write-Host 'powershell'\n",
         "install-dsh.sh": "#!/usr/bin/env sh\necho posix\n",
       }).map(([name, body]) => writeFile(join(sourceDir, name), body, "utf8")),
